@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f6f8fc">
+<meta name="market-day" content="20261217">
+<meta name="description" content="以公開盤後資料篩選台股，分析法人、融資融券和技術指標。">
+<title>StockLens｜台股選股雷達與每日當沖</title>
+<link rel="icon" href="./brand.svg">
+<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./plans.css">
+</head>
+<body>
+<header><div class="wrap top">
+<a class="brand" href="./" aria-label="StockLens 首頁"><img src="./brand.svg" width="36" height="36" alt="">StockLens</a>
+<nav><button id="home" class="active"><i data-icon="radar"></i>選股雷達</button><button id="intraday"><i data-icon="bolt"></i>每日當沖</button><button id="saved"><i data-icon="bookmark"></i>自選清單<span id="savedCount"></span></button></nav>
+<div class="extra"><span id="status"><b></b>盤後資料</span><button id="help"><i data-icon="book"></i>使用說明</button></div>
+</div></header>
+<main class="wrap">
+<section class="heading">
+<div><h1 id="title">台股選股雷達</h1><div id="meta"><i data-icon="calendar"></i><span id="day">載入中</span><em></em><span id="scan"></span></div></div>
+<div class="actions"><button class="btn" id="settings"><i data-icon="settings"></i>策略設定</button><button class="btn primary" id="refresh"><i data-icon="refresh"></i>更新資料</button></div>
+</section>
+<div id="progress" role="status" hidden></div>
+<div id="notice" role="status" hidden></div>
+<section id="cards" aria-label="依策略篩選"></section>
+<section id="dayView" aria-label="每日當沖" hidden>
+ <div class="planOverview">
+  <div class="planIntro">
+   <div class="dayLabel"><i data-icon="bolt"></i>盤前突破策略</div>
+   <div class="dayInstruction">突破前高才做多，跌破前低才做空</div>
+   <p>未觸價不進場，跳空越過不追價。已進場者最晚 13:20 平倉。</p>
+  </div>
+  <div class="planStats">
+   <button id="longPlan" data-filter="1"><span>做多候選</span><strong>—</strong><i data-icon="uptrend"></i></button>
+   <button id="shortPlan" data-filter="-1"><span>做空候選</span><strong>—</strong><i data-icon="downtrend"></i></button>
+  </div>
+ </div>
+ <div class="panel dayPanel">
+  <div class="toolbar">
+   <div class="resultTitle"><h2>當沖標的</h2><span id="planCount" aria-live="polite"></span></div>
+   <div class="filters">
+    <label class="select planDate"><i data-icon="calendar"></i><select id="datePlan" aria-label="計畫交易日"></select><i data-icon="down"></i></label>
+    <label class="select"><select id="sidePlan" aria-label="交易方向"><option value="0">全部方向</option><option value="1">僅做多</option><option value="-1">僅做空</option></select><i data-icon="down"></i></label>
+    <button class="btn" id="planExport"><i data-icon="download"></i>匯出 CSV</button>
+   </div>
+  </div>
+  <div id="dayStatus" role="status"></div>
+  <div id="dayTable"></div>
+  <div id="planNote"><span>價格單位為新台幣。此為條件式計畫，無即時報價或下單功能。</span><button id="dayRules">查看當沖規則 <i data-icon="right"></i></button></div>
+ </div>
+</section>
+<section class="panel" id="screenerPanel">
+<div class="toolbar">
+<div class="resultTitle"><h2 id="result">選股結果</h2><span id="count" aria-live="polite">…</span></div>
+<div class="filters">
+<label class="search"><i data-icon="search"></i><input id="query" type="search" placeholder="搜尋代號或股名" aria-label="搜尋代號或股名" autocomplete="off"></label>
+<label class="select"><select id="rating" aria-label="技術評分"><option value="">全部評分</option><option value="4">強力買進</option><option value="3">建議買進</option><option value="2">觀望</option><option value="1">偏空</option><option value="0">建議迴避</option><option value="-1">資料不足</option></select><i data-icon="down"></i></label>
+<button class="btn" id="export"><i data-icon="download"></i>匯出 CSV</button>
+</div></div>
+<div id="activeFilters" hidden></div>
+<div class="tableWrap"><table><thead id="thead"></thead><tbody id="list"></tbody></table></div>
+<div id="empty" hidden></div>
+<div id="pager"></div>
+</section>
+<footer><span>資料來源　<a href="https://www.twse.com.tw/zh/trading/historical/mi-index.html" target="_blank" rel="noopener">臺灣證券交易所 ↗</a></span><span>僅供學習與研究，不構成投資建議。投資有風險，請自行審慎評估。</span></footer>
+</main>
+<dialog id="modal" aria-labelledby="modalTitle"><div id="modalContent"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="./logic.js"></script>
+<script src="./art.js"></script>
+<script src="./market.js"></script>
+<script src="./daytrade.js"></script>
+<script src="./sessions.js"></script>
+<script src="./app.js"></script>
+<script src="./plans.js"></script>
+</body></html>
