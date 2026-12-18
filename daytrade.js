@@ -1,9 +1,13 @@
 'use strict';
-/* Pre-session breakout plans. All price calculations use integer NT cents. */
+/* Breakout and moving entry plans. Price steps use integer NT cents. */
 const DayTrade=(()=>{
-  const defaults={lots:3000,ratio:1,limit:5,atr:0.25,reward:2};
+  const defaults={lots:3000,ratio:1,limit:5,atr:0.25,reward:2,trail:2};
   const mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
   const tick=cents=>cents<1000?1:cents<5000?5:cents<10000?10:cents<50000?50:cents<100000?100:500;
+  function validPrice(price){
+    const cents=Math.round(price*100);
+    return Number.isFinite(price)&&cents>0&&Math.abs(price*100-cents)<1e-6&&cents%tick(cents)===0;
+  }
   function align(cents,side){
     const n=side>0?Math.ceil(cents-1e-7):Math.floor(cents+1e-7);
     const step=tick(n);
@@ -11,7 +15,17 @@ const DayTrade=(()=>{
   }
   const next=(cents,side)=>align(cents+side,side);
   function levels(high,low,close,atr,side,settings=defaults){
-    const entry=next(Math.round((side>0?high:low)*100),side);
+    return atEntry(next(Math.round((side>0?high:low)*100),side),close,atr,side,settings);
+  }
+  function trailing(x,anchor,settings=defaults){
+    const steps=settings.trail??defaults.trail;
+    if(!Number.isInteger(steps)||steps<1||steps>10||!validPrice(anchor))return null;
+    let cents=Math.round(anchor*100);
+    // Tick sizes change at e.g. NT$50 and NT$100. Step across each boundary.
+    for(let i=0;i<steps;i++)cents=next(cents,x.side);
+    return atEntry(cents,x.close,x.atr,x.side,settings);
+  }
+  function atEntry(entry,close,atr,side,settings){
     const risk=Math.max(atr*settings.atr*100,Math.abs(entry-next(next(entry,-side),-side)));
     const stop=align(entry-side*risk,-side);
     const target=align(entry+side*Math.abs(entry-stop)*settings.reward,side);
@@ -69,5 +83,5 @@ const DayTrade=(()=>{
     const roc=(Number(date.slice(0,4))-1911)+date.slice(4);
     return report.data.filter(r=>r[0].replace(/\D/g,'')===roc).map(r=>r[1]);
   }
-  return {defaults,plans,tick,align,levels,eligibility,exCodes};
+  return {defaults,plans,tick,validPrice,align,levels,trailing,eligibility,exCodes};
 })();

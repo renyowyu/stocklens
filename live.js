@@ -8,7 +8,9 @@ const Live=(()=>{
  const sourceLabel=q=>q.source==='TWSE'?'證交所':'鉅亨網';
  let sessionKey='',generation=0,request=null,nextPoll=0,failures=0;
  let paused=false,mode='',checkedAt=0,clock=null,audio=null,sound=false;
- const key=x=>[planDate,x.code,x.side,x.close,x.entry,x.target,x.stop].join('/');
+ let entryMode=read('stocklens-entry-mode','moving')==='fixed'?'fixed':'moving';
+ // A moving price and an edit to the risk settings must not create a new position.
+ const key=x=>[planDate,x.code,x.side,x.close,x.entry].join('/');
  const get=x=>records.get(key(x));
  // A previously checked TWSE list can only be used for that exact trading date.
  const eligible=()=>verifiedDay===planDate || (!verifiedDay && !!syncMessage && findSession()?.day===Signals.day(Date.now()));
@@ -23,10 +25,113 @@ const Live=(()=>{
  function putHTML(node,html){
   if(node._rendered!==html){node.innerHTML=html;node._rendered=html}
  }
- const titles={watch:'等待突破',near:'接近進場',gap:'跳空略過',entry:'進場觸發',seen:'曾觸進場價',
+ const titles={room:'空間不足',missed:'已越過目標',watch:'等待突破',near:'接近進場',gap:'跳空略過',entry:'進場觸發',seen:'曾觸進場價',
    profit:'觸及停利',stop:'觸及停損',uncertain:'順序待確認',unknown:'順序待確認',time:'時間出場'};
+ // Store only tab-local observations from this trading date. Rebuild prices
+ // from validated inputs on reload instead of trusting persisted targets.
+ const cacheKey='stocklens-triggers-v1';
+ function remember(){
+  if(mode!=='open')return;
+  try{
+   const saved={};
+   for(const [k,r] of records){
+    if(!k.startsWith(planDate+'/') || !r.signal)continue;
+    const {state,quote,changedAt,plan}=r.signal;
+    saved[k]={state,quote,changedAt,plan};
+   }
+   sessionStorage.setItem(cacheKey,JSON.stringify(saved));
+  }catch{}
+ }
+ function restore(x,value,now){
+  const {state,quote,changedAt,plan:p}=value||{};
+  if(!p||!quote||!['moving','fixed'].includes(p.mode)||!Object.hasOwn(titles,state)||state==='time')return;
+  if(!['TWSE','cnYes'].includes(quote.source)||!Signals.parse({...quote,code:x.code},x,planDate,now,'TWSE'))return;
+  if(!Number.isInteger(p.trail)||p.trail<1||p.trail>10||!Number.isFinite(p.atr)||p.atr<.1||p.atr>2||
+     !Number.isFinite(p.reward)||p.reward<1||p.reward>5)return;
+  if(![changedAt,p.at].every(t=>Number.isSafeInteger(t)&&t>0&&t<=quote.at&&Signals.phase(planDate,t)==='open'))return;
+  const fixed=p.mode==='fixed';
+  if(!fixed&&(!Number.isFinite(p.anchor)||p.anchor<quote.low||p.anchor>quote.high))return;
+  const levels=fixed?DayTrade.levels(x.high,x.low,x.close,x.atr,x.side,p):DayTrade.trailing(x,p.anchor,p);
+  if(!levels&&state!=='room'||state==='room'&&levels)return;
+  if(levels&&['entry','stop','target'].some(k=>levels[k]!==p.levels?.[k]))return;
+  const plan={mode:p.mode,atr:p.atr,reward:p.reward,trail:p.trail,levels,at:p.at,anchor:fixed?undefined:p.anchor};
+  if(fixed && p.retrospective===true && state!=='gap')plan.retrospective=true;
+  const signal={quote,state,changedAt,plan,event:null};
+  records.set(key(x),{quote,signal,generation:-1,issue:''});
+ }
+ function reconcile(){
+  const now=Date.now();
+  let saved={},changed=false;
+  try{saved=JSON.parse(sessionStorage.getItem(cacheKey))||{}}catch{}
+  for(const x of currentPlans){
+   if(!get(x))restore(x,saved[key(x)],now);
+   const r=get(x);
+   if(!r || Signals.matches(r.signal,entryMode,planSettings)||!running()||r.issue||r.generation!==generation||!Signals.fresh(r.quote,now))continue;
+   r.signal=Signals.follow(x,null,r.quote,now,false,entryMode,planSettings);
+   changed=true;
+  }
+  if(changed)remember();
+ }
+ function pricing(x){
+  const live=hasQuotes(),r=live?get(x):null;
+  // After the cutoff the mode switch only sets the next session's preference.
+  const s=mode==='closed'||Signals.matches(r?.signal,entryMode,planSettings)?r?.signal:null;
+  const p=s?.plan;
+  const base=p||Signals.fixedPlan(x,planSettings,null);
+  const waiting=mode==='open' && entryMode==='moving' && !p;
+  const gap=s?.state==='gap',locked=!gap&&!p?.retrospective&&Signals.locked(s);
+  const inactive=p?.mode==='moving' && (!running()||r.issue||r.generation!==generation||!Signals.fresh(r.quote,Date.now()));
+  const label=gap?'跳空略過':p?.retrospective?'先前已觸價':s?.state==='missed'?'已越過目標':locked?'已鎖定':
+      live&&mode==='closed'?'監看結束':waiting?'等候報價':inactive?'暫停更新':!base.levels?'空間不足':
+      base.mode==='moving'?'移動中':'盤前固定';
+  return {...base,mode:waiting?'moving':base.mode,levels:waiting?null:base.levels,locked,gap,label};
+ }
+ function paintPrices(x,d){
+  const p=pricing(x),row=$('entry-'+x.code);
+  if(row){
+   const info=p.gap?'盤前參考':p.locked?'已鎖定':p.mode==='moving'?'移動進場':'固定進場';
+   const inactive=['idle','warn'].includes(d.style)||p.gap||!p.levels;
+   row.closest('.planRow').classList.toggle('pricesDimmed',inactive);
+   for(const [field,caption] of [['entry',info],['target','停利價'],['stop','停損價']]){
+    const node=$(field+'-'+x.code),price=p.levels?fixed(p.levels[field]):'—';
+    const hint=p.mode==='moving'?'盤前 '+fixed(x[field]):field==='entry'?p.label:'';
+    putHTML(node,'<small>'+caption+'</small><span>'+price+'</span>'+(hint?'<em>'+hint+'</em>':''));
+    node.title=(p.mode==='moving'?'盤中移動':'盤前固定')+' · '+p.label+(p.mode==='moving'&&p.at?' · 設價 '+Signals.time(p.at):'');
+   }
+   row.classList.toggle('locked',p.locked);
+  }
+  const panel=$('planFigures');
+  if($('modal').open && panel?.dataset.key===key(x))putHTML(panel,planFigures(x,p));
+ }
+ function updateChoice(enabled){
+  const visible=enabled && mode!=='history';
+  const moving=visible && entryMode==='moving';
+  $('entryChoice').hidden=!visible;
+  $('movingEntry').setAttribute('aria-pressed',String(moving));
+  $('fixedEntry').setAttribute('aria-pressed',String(!moving));
+  const steps=planSettings.trail;
+  const ended=enabled && mode==='closed';
+  $('entryLabel').hidden=visible;
+  const rule=moving?'做多等反彈 '+steps+' 檔，做空等回落 '+steps+' 檔':'突破前高才做多，跌破前低才做空';
+  putText($('entryRule'),rule);
+  putText($('entryTip'),ended?'目前顯示'+(hasQuotes()?'本分頁最後收到的價位':'盤前價')+'。切換模式會在下次盤中監看時生效。':
+    moving&&mode==='before'?'目前顯示盤前價。09:00 起收到有效報價後，才會開始調整。':
+    moving?'依監看期間的新低或新高調整，觸發後鎖價。最晚 13:20 平倉。':
+    '未觸價不進場，跳空越過不追價。已進場者最晚 13:20 平倉。');
+ }
+ for(const [id,value] of [['movingEntry','moving'],['fixedEntry','fixed']]){
+  $(id).onclick=()=>{
+   if(entryMode===value)return;
+   entryMode=value;save('stocklens-entry-mode',entryMode);
+   renderPlans();
+   const label=value==='moving'?'盤中移動':'盤前固定';
+   toast(mode==='closed'?'下次監看將使用「'+label+'」':'已切換為'+label+'，已觸發的價位不變');
+  };
+ }
  function title(x,state){
-  return state==='watch'&&x.side<0?'等待跌破':titles[state];
+  if(state!=='watch')return titles[state];
+  if(entryMode==='moving')return x.side>0?'等待反彈':'等待回落';
+  return x.side>0?'等待突破':'等待跌破';
  }
  function cancel(){
   generation++;
@@ -47,11 +152,19 @@ const Live=(()=>{
   if(r?.generation!==generation)return none('讀取報價中','正在核對交易日、成交價與報價時間。');
   if(r.issue)return none(r.issue,'本次未取得有效報價。若有顯示價位，為先前收到的資料。','warn');
   if(!Signals.fresh(q,now)||!s)return none('報價逾時','報價已超過 90 秒，等待新報價，暫停發出訊號。','warn');
+  if(!Signals.matches(s,entryMode,planSettings))return none('等待新報價','收到有效報價後，才會套用變更的進場條件。');
   let style=s.state,sub='',reason='';
-  const action=x.side>0?'突破':'跌破';
+  const action=s.plan.mode==='moving'?(x.side>0?'反彈至':'回落至'):(x.side>0?'突破':'跌破');
+  const levels=s.plan.levels;
   if(['watch','near'].includes(s.state)){
-   sub='距進場 '+fixed(Math.abs(q.last-x.entry)/x.entry*100)+'%';
-   reason='尚未'+action+'進場價 '+fixed(x.entry)+' 元。'+(s.state==='near'?'目前距進場價在 0.5% 以內。':'');
+   sub='距進場 '+fixed(Math.abs(q.last-levels.entry)/levels.entry*100)+'%';
+   reason='尚未'+action+'進場價 '+fixed(levels.entry)+' 元。'+(s.state==='near'?'目前距進場價在 0.5% 以內。':'');
+  }else if(s.state==='room'){
+   sub='等待新報價';
+   reason='依目前報價試算，至少一個價位超出前收 ±10% 的估計價格範圍，暫不建立進場條件。';
+  }else if(s.state==='missed'){
+   sub='當日不追價';
+   reason='首次觀察到突破時價格已達停利目標，略過這次進場，不計為獲利。';
   }else if(s.state==='gap'){
    sub='開盤 '+fixed(q.open);
    reason='開盤價 '+fixed(q.open)+' 元已越過進場價，依本日規則跳過，之後不再提示進場。';
@@ -64,11 +177,11 @@ const Live=(()=>{
    reason='日內報價曾觸及進場價。可能發生於開始監看前、報價中斷期間，或價格已回落。請勿視為新進場通知。';
   }else{
    sub=Signals.time(s.changedAt)+' 觀察';
-   const level=s.state==='profit'?x.target:s.state==='stop'?x.stop:x.entry;
+   const level=s.state==='profit'?levels.target:s.state==='stop'?levels.stop:levels.entry;
    reason='在 '+Signals.time(s.changedAt)+' 的報價中觀察到'+title(x,s.state)+'（'+fixed(level)+' 元）。報價時間不代表實際觸價時間。';
   }
   let label=title(x,s.state);
-  if(s.state==='entry' && (now-s.changedAt>60_000||x.side*(q.last-x.entry)<0)){
+  if(s.state==='entry' && (now-s.changedAt>60_000||x.side*(q.last-levels.entry)<0)){
    label='已觸進場價';style='seen';
    reason+=' 本次觸發已記錄，請勿視為再次進場提示。';
   }
@@ -86,6 +199,7 @@ const Live=(()=>{
    putHTML(signal,badge(d)+'<small>'+d.sub+'</small>');
    signal.title=d.reason;
   }
+  paintPrices(x,d);
   const detail=$('liveDetail');
   if($('modal').open && detail?.dataset.key===key(x)){
    const age=q?Math.max(0,Math.floor((now-q.at)/1000)):0;
@@ -99,6 +213,7 @@ const Live=(()=>{
  }
  function paint(){
   const enabled=active();
+  updateChoice(enabled);
   $('liveBar').hidden=!enabled;
   $('quoteSource').hidden=!dayMode||!!window.offlineData;
   const header=$('statusText');
@@ -154,7 +269,9 @@ const Live=(()=>{
   if(!items.length)return;
   for(const {x,state,q} of items){
    const price=state==='time'?'':(' · 報價 '+fixed(q.last));
-   const text=(state==='time'?'13:20:00':Signals.time(q.at))+'　'+x.name+' '+x.code+' '+sideName(x)+' · '+title(x,state)+price;
+   const levels=pricing(x).levels;
+   const threshold=state==='time'||!levels?'':' '+fixed(levels[state==='profit'?'target':state]);
+   const text=(state==='time'?'13:20:00':Signals.time(q.at))+'　'+x.name+' '+x.code+' '+sideName(x)+' · '+title(x,state)+threshold+price;
    events.unshift({key:key(x),text,at});
   }
   toast(events[0].text+(items.length>1?'，共 '+items.length+' 筆':''));
@@ -176,8 +293,8 @@ const Live=(()=>{
     r.issue=q===null?'報價未確認':'暫無報價';
    }else{
     valid++;
-    if(!r.quote||q.at>r.quote.at){
-     const next=Signals.advance(x,r.signal,q,now,continuous);
+    if(!r.quote||q.at>r.quote.at||q.at===r.quote.at && !Signals.matches(r.signal,entryMode,planSettings)){
+     const next=Signals.follow(x,r.signal,q,now,continuous,entryMode,planSettings);
      if(next && next!==r.signal){
       r.signal=next;r.quote=q;r.issue='';
       if(next.event)items.push({x,state:next.event,q});
@@ -190,6 +307,7 @@ const Live=(()=>{
    }
    records.set(k,r);
   }
+  if(valid)remember();
   notify(items,now);
   return valid;
  }
@@ -247,7 +365,8 @@ const Live=(()=>{
    for(const source of requested){
     retryAt[source]=feeds[source].size?0:checkedAt+60_000;
    }
-   failures=receive(batch,feeds,checkedAt)?0:failures+1;
+   // Settings may change during a request without changing the list of symbols.
+   failures=receive(currentPlans,feeds,checkedAt)?0:failures+1;
    if(failures)nextPoll=checkedAt+Math.min(60_000,interval*2**(failures-1));
   }finally{
    clearTimeout(timer);clearTimeout(grace);
@@ -260,6 +379,7 @@ const Live=(()=>{
    notify(currentPlans.filter(x=>['seen','entry'].includes(get(x)?.signal?.state)).map(x=>({x,state:'time'})),Date.now());
   }
   mode=next;
+  if(mode==='open'||mode==='closed')reconcile();
   const signature=next?[next,eligible(),paused,document.hidden,navigator.onLine,...currentPlans.map(key)].join('|'):'';
   if(signature!==sessionKey){sessionKey=signature;cancel()}
   if(clock!==null && !next){clearInterval(clock);clock=null}
@@ -314,7 +434,10 @@ const Live=(()=>{
  addEventListener('offline',()=>{if(dayMode){sync();paint()}});
  function csv(x){
   const d=describe(x,Date.now());
-  return [d.q?.last??'',d.q?Signals.time(d.q.at):'',d.label,d.q?sourceLabel(d.q):''];
+  const p=pricing(x);
+  return [d.q?.last??'',d.q?Signals.time(d.q.at):'',d.label,d.q?sourceLabel(d.q):'',
+    p.mode==='moving'?'盤中移動':'盤前固定',p.label,p.mode==='moving'&&p.at?Signals.time(p.at):'',
+    p.anchor??'',p.mode==='moving'?p.trail:'',x.entry,x.target,x.stop];
  }
- return {sync,paint,key,hasQuotes,csv};
+ return {sync,paint,key,hasQuotes,csv,pricing};
 })();

@@ -30,7 +30,7 @@ const Signals=(()=>{
    q={at:row[200007]*1000,last:row[6],open:row[19],high:row[12],low:row[13],prev:row[21],volume:row[200013],source};
   }
   if(!Number.isSafeInteger(q.at)||q.at<0||q.at>now||day(q.at)!==date||phase(date,q.at)!=='open')return null;
-  if(![q.last,q.open,q.high,q.low,q.prev,q.volume].every(n=>Number.isFinite(n)&&n>0))return null;
+  if(![q.last,q.open,q.high,q.low,q.prev].every(DayTrade.validPrice)||!Number.isFinite(q.volume)||q.volume<=0)return null;
   if(q.prev!==x.close || q.low>Math.min(q.last,q.open) || q.high<Math.max(q.last,q.open))return null;
   if(q.high>q.prev*1.1+1e-6 || q.low<q.prev*.9-1e-6)return null;
   return q;
@@ -95,5 +95,63 @@ const Signals=(()=>{
   const result=state==='entry'&&!event&&previous?.state!=='entry'?'seen':state;
   return {quote:q,state:result,event,changedAt:previous?.state===result?previous.changedAt:q.at};
  }
- return {MAX_AGE,day,time,phase,fresh,quoteUrl,parse,choose,advance};
+ // A live trigger is a standing price, not a forecast of the next quote.
+ // Test the existing price before adjusting it and never reprice a locked plan.
+ const locked=s=>!!s&&!['near','watch','room'].includes(s.state);
+ const parameters=cfg=>({trail:cfg.trail,atr:cfg.atr,reward:cfg.reward});
+ function matches(s,mode,cfg){
+  const p=s?.plan;
+  // A fixed price hit inferred from the first snapshot predates monitoring.
+  // Comparing the fixed view must not permanently bind a moving plan to it.
+  return !!p && (locked(s) && (!p.retrospective || p.mode===mode) || p.mode===mode && p.atr===cfg.atr && p.reward===cfg.reward &&
+    (mode==='fixed'||p.trail===cfg.trail));
+ }
+ function fixedPlan(x,cfg,at){
+  const {entry,stop,target,rr,risk}=x;
+  return {mode:'fixed',...parameters(cfg),levels:{entry,stop,target,rr,risk},at};
+ }
+ function movingPlan(x,q,cfg){
+  return {mode:'moving',...parameters(cfg),levels:DayTrade.trailing(x,q.last,cfg),anchor:q.last,at:q.at};
+ }
+ function follow(x,prev,q,now,continuous,mode,cfg){
+  const old=prev?.quote;
+  if(!fresh(q,now)||phase(day(q.at),now)!=='open'||!consistent(old,q))return prev;
+  if(old && (q.at<old.at||q.at===old.at&&matches(prev,mode,cfg)))return prev;
+  if(!matches(prev,mode,cfg))prev=null;
+  const d=x.side;
+  // The opening gap check always uses the original pre-market threshold.
+  if((prev?.plan.mode??mode)==='fixed'||d*(q.open-x.entry)>0){
+   const plan=prev?.plan??fixedPlan(x,cfg,q.at);
+   const result=advance({...x,...plan.levels},prev,q,now,continuous);
+   if(!prev && locked(result) && result.state!=='gap')plan.retrospective=true;
+   return {...result,plan};
+  }
+  const moving=prev?.plan;
+  let plan=moving,state=prev?.state;
+  const crossed=level=>d*(q.last-level)>=0;
+  const observed=!!prev && continuous && fresh(old,now);
+  if(state==='entry'||state==='seen'){
+   const {target,stop}=plan.levels;
+   // The day's range can include trades from before the moving price existed.
+   // Only use new extremes, or the latest price, to determine an exit.
+   const profit=crossed(target)||(d>0?q.high>old.high&&q.high>=target:q.low<old.low&&q.low<=target);
+   const loss=d*(q.last-stop)<=0||(d>0?q.low<old.low&&q.low<=stop:q.high>old.high&&q.high>=stop);
+   if(profit&&loss)state='unknown';
+   else if(profit)state='profit';
+   else if(loss)state='stop';
+  }else if(!locked(prev)){
+   if(moving?.levels && crossed(moving.levels.entry)){
+    // A quote already beyond the target is not a profitable fill.
+    state=crossed(moving.levels.target)?'missed':observed?'entry':'seen';
+   }else{
+    if(!moving?.levels || d*(q.last-moving.anchor)<0)plan=movingPlan(x,q,cfg);
+    if(!plan.levels)state='room';
+    else state=Math.abs(q.last-plan.levels.entry)/plan.levels.entry<=.005?'near':'watch';
+   }
+  }
+  const changed=prev?.state!==state;
+  const event=observed&&changed&&['entry','profit','stop'].includes(state)?state:null;
+  return {quote:q,state,plan,event,changedAt:changed?q.at:prev.changedAt};
+ }
+ return {MAX_AGE,day,time,phase,fresh,quoteUrl,parse,choose,advance,locked,matches,fixedPlan,follow};
 })();

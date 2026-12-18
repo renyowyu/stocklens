@@ -10,7 +10,7 @@
 <link rel="icon" href="./brand.svg">
 <link rel="stylesheet" href="./style.css">
 <link rel="stylesheet" href="./plans.css">
-<link rel="stylesheet" href="./live.css?v=20261218b">
+<link rel="stylesheet" href="./live.css?v=20261218c">
 </head>
 <body>
 <header><div class="wrap top">
@@ -29,9 +29,13 @@
 <section id="dayView" aria-label="每日當沖" hidden>
  <div class="planOverview">
   <div class="planIntro">
-   <div class="dayLabel"><i data-icon="bolt"></i>盤前突破策略</div>
-   <div class="dayInstruction">突破前高才做多，跌破前低才做空</div>
-   <p>未觸價不進場，跳空越過不追價。已進場者最晚 13:20 平倉。</p>
+   <div id="entryChoice" role="group" aria-label="進場價計算方式" hidden>
+    <button id="movingEntry" aria-pressed="true"><i data-icon="pulse"></i>盤中移動</button>
+    <button id="fixedEntry" aria-pressed="false"><i data-icon="calendar"></i>盤前固定</button>
+   </div>
+   <div id="entryLabel" class="dayLabel"><i data-icon="bolt"></i>盤前突破策略</div>
+   <div id="entryRule" class="dayInstruction">突破前高才做多，跌破前低才做空</div>
+   <p id="entryTip">未觸價不進場，跳空越過不追價。已進場者最晚 13:20 平倉。</p>
   </div>
   <div class="planStats">
    <button id="longPlan" data-filter="1"><span>做多候選</span><strong>—</strong><i data-icon="uptrend"></i></button>
@@ -83,12 +87,12 @@
 <dialog id="modal" aria-labelledby="modalTitle"><div id="modalContent"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="./logic.js"></script>
-<script src="./art.js?v=20261218b"></script>
+<script src="./art.js?v=20261218c"></script>
 <script src="./market.js"></script>
-<script src="./daytrade.js"></script>
-<script src="./sessions.js?v=20261218b"></script>
+<script src="./daytrade.js?v=20261218c"></script>
+<script src="./sessions.js?v=20261218c"></script>
 <script src="./app.js"></script>
-<script src="./signals.js?v=20261218b"></script>
-<script src="./live.js?v=20261218b"></script>
-<script src="./plans.js?v=20261218b"></script>
+<script src="./signals.js?v=20261218c"></script>
+<script src="./live.js?v=20261218c"></script>
+<script src="./plans.js?v=20261218c"></script>
 </body></html>

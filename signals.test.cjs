@@ -2,7 +2,7 @@
 // Deterministic synthetic cases, no provider calls required.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const signals=vm.runInNewContext(fs.readFileSync(__dirname+'/signals.js','utf8')+';Signals');
+const signals=vm.runInNewContext(fs.readFileSync(__dirname+'/daytrade.js','utf8')+'\n'+fs.readFileSync(__dirname+'/signals.js','utf8')+';Signals');
 const date='20261218',base=Date.parse('2026-12-18T09:00:00+08:00');
 const limit=base+260*60_000;
 assert.equal(signals.day(base),'20261218');
@@ -24,7 +24,7 @@ assert.equal(signals.fresh(q,base+90_000),true);
 assert.equal(signals.fresh(q,base+90_001),false);
 assert.equal(signals.fresh(q,base-1),false);
 for(const patch of [
- {0:'TWS:2331:STOCK'},{200010:'2331'},{6:'99'},{6:0},{19:null},{21:98.1},{12:110},{13:99.5},{200013:0},
+ {0:'TWS:2331:STOCK'},{200010:'2331'},{6:'99'},{6:0},{6:99.05},{6:99.111},{19:null},{21:98.1},{12:110},{13:99.5},{200013:0},
  {200007:base/1000-1},{200007:base/1000+1},{200007:base/1000-86400},{200007:base},{200007:null}
 ])assert.equal(signals.parse({...raw,...patch},plan,date,base),null);
 assert.equal(signals.parse({...raw,200007:limit/1000},plan,date,limit),null);
