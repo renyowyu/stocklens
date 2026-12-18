@@ -28,6 +28,22 @@ for(const patch of [
  {200007:base/1000-1},{200007:base/1000+1},{200007:base/1000-86400},{200007:base},{200007:null}
 ])assert.equal(signals.parse({...raw,...patch},plan,date,base),null);
 assert.equal(signals.parse({...raw,200007:limit/1000},plan,date,limit),null);
+const official={code:plan.code,at:base+2000,last:99.5,open:99,high:99.5,low:98.5,prev:98,volume:222};
+const feed=(exchange,other)=>({TWSE:new Map([['2330',exchange]]),cnYes:new Map([['2330',other]])});
+const select=(a,b,prior)=>signals.choose(plan,feed(a,b),date,base+5000,prior);
+assert.equal(select(official,raw).source,'TWSE');
+assert.equal(select({...official,at:base},raw).source,'TWSE');
+assert.equal(select(official,{...raw,200007:base/1000+3}).source,'cnYes');
+assert.equal(select({...official,at:base+6000},raw).source,'cnYes');
+assert.equal(select({...official,prev:100},raw).source,'cnYes');
+assert.equal(select(official,null).source,'TWSE');
+assert.equal(select(undefined,raw).source,'cnYes');
+assert.equal(select(undefined,undefined),undefined);
+assert.equal(select({...official,code:'0000'},undefined),null);
+assert.equal(select({...official,volume:2},raw,q).source,'cnYes');
+assert.equal(select({...official,open:99.1},raw,q).source,'cnYes');
+assert.throws(()=>signals.quoteUrl(Array(31).fill('1101'),'TWSE'));
+assert.ok(signals.quoteUrl(['2330','1101'],'TWSE').endsWith('/v1/quotes?codes=2330,1101'));
 for(const side of [1,-1]){
  const x={...plan,side,entry:100,stop:100-side*2,target:100+side*4};
  function price(t,last,high,low,open=-1){

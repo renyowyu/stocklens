@@ -3,6 +3,9 @@
 const Live=(()=>{
  const interval=15_000, timeout=18_000;
  const records=new Map(), events=[];
+ const sources=location.origin==='https://renyowyu.github.io'?['TWSE','cnYes']:['cnYes'];
+ const retryAt={TWSE:0,cnYes:0};
+ const sourceLabel=q=>q.source==='TWSE'?'證交所':'鉅亨網';
  let sessionKey='',generation=0,request=null,nextPoll=0,failures=0;
  let paused=false,mode='',checkedAt=0,clock=null,audio=null,sound=false;
  const key=x=>[planDate,x.code,x.side,x.close,x.entry,x.target,x.stop].join('/');
@@ -41,7 +44,7 @@ const Live=(()=>{
   if(paused||document.hidden)return none('已暫停','恢復監看後，會先重新核對報價。');
   if(!navigator.onLine)return none('連線中斷','請檢查網路連線。','warn');
   if(!eligible())return none(syncMessage?'資格未確認':'核對資格中','待證交所當日名單核對成功才啟用訊號。','warn');
-  if(r?.generation!==generation)return none('讀取報價中','正在向鉅亨網查詢交易日、成交價與成交時間。');
+  if(r?.generation!==generation)return none('讀取報價中','正在核對交易日、成交價與報價時間。');
   if(r.issue)return none(r.issue,'本次未取得有效報價。若有顯示價位，為先前收到的資料。','warn');
   if(!Signals.fresh(q,now)||!s)return none('報價逾時','報價已超過 90 秒，等待新報價，暫停發出訊號。','warn');
   let style=s.state,sub='',reason='';
@@ -77,9 +80,9 @@ const Live=(()=>{
  function paintRow(x,now){
   const d=describe(x,now),q=d.q,price=$('price-'+x.code),signal=$('signal-'+x.code);
   if(price && signal){
-   putHTML(price,q?'<b>'+fixed(q.last)+'</b><small>'+Signals.time(q.at)+'</small>':'<b>—</b><small>尚無報價</small>');
+   putHTML(price,q?'<b>'+fixed(q.last)+'</b><span class="quoteTime"><small>'+Signals.time(q.at)+'</small><span>'+sourceLabel(q)+'</span></span>':'<b>—</b><small>尚無報價</small>');
    price.classList.toggle('inactive',['idle','warn'].includes(d.style));
-   price.title=q?'台北時間 '+Signals.time(q.at)+' · '+Math.max(0,Math.floor((now-q.at)/1000))+' 秒前':'';
+   price.title=q?sourceLabel(q)+' · 台北時間 '+Signals.time(q.at)+' · '+Math.max(0,Math.floor((now-q.at)/1000))+' 秒前':'';
    putHTML(signal,badge(d)+'<small>'+d.sub+'</small>');
    signal.title=d.reason;
   }
@@ -88,6 +91,7 @@ const Live=(()=>{
    const age=q?Math.max(0,Math.floor((now-q.at)/1000)):0;
    putHTML(detail,'<div>'+badge(d)+(q?'<b>'+fixed(q.last)+' 元</b><span>'+Signals.time(q.at)+' · <span id="quoteAge"></span> 秒前</span>':'')+'</div>'+
     '<p>'+d.reason+'</p>'+(q?'<div class="dayPrices">開 '+fixed(q.open)+'　高 '+fixed(q.high)+'　低 '+fixed(q.low)+'</div>':'')+
+    (q?'<span class="quoteCredit">報價來源　'+sourceLabel(q)+'</span>':'')+
     '<a href="https://www.cnyes.com/twstock/'+x.code+'" target="_blank" rel="noopener noreferrer">鉅亨網分時報價 ↗</a>');
    if(q)putText($('quoteAge'),age);
   }
@@ -118,7 +122,7 @@ const Live=(()=>{
   else{
    state=checkedAt?(count?'監看中 '+count+' / '+total:'等待有效報價'):'連接報價中';
    color=count?'on':checkedAt?'warn':'idle';
-   caption='鉅亨網 · 每 15 秒查詢，報價可能延遲，超過 90 秒暫停提示。'+(checkedAt?' 上次查詢 '+Signals.time(checkedAt):'');
+   caption='每 15 秒查詢'+(sources.length>1?'證交所與鉅亨網':'鉅亨網')+'。報價可能延遲，超過 90 秒暫停提示。'+(checkedAt?' 上次查詢 '+Signals.time(checkedAt):'');
   }
   if(header)putText(header,mode==='open'?(paused?'監看暫停':failures?'報價中斷':'盤中報價'):planStatus(planDate));
   $('status').dataset.color=color;
@@ -160,16 +164,16 @@ const Live=(()=>{
   putHTML($('liveHistory'),list.length?list.map(e=>'<li>'+esc(e.text)+'<small>本頁收到時間 '+Signals.time(e.at)+'</small></li>').join(''):
     '<p class="sub">尚無新訊號。已發生的觸價可在當沖清單查看。</p>');
  }
- function receive(plans,rows,now){
+ function receive(plans,feeds,now){
   const items=[];
   let valid=0;
   for(const x of plans){
    const k=key(x), r=records.get(k)||{};
-   const raw=rows.get(x.code),q=Signals.parse(raw,x,planDate,now);
+   const q=Signals.choose(x,feeds,planDate,now,r.quote);
    const continuous=r.generation===generation && !r.issue;
    r.generation=generation;
    if(!q){
-    r.issue=raw?'報價未確認':'暫無報價';
+    r.issue=q===null?'報價未確認':'暫無報價';
    }else{
     valid++;
     if(!r.quote||q.at>r.quote.at){
@@ -189,30 +193,64 @@ const Live=(()=>{
   notify(items,now);
   return valid;
  }
+ async function readFeed(source,group,signal,date){
+  const url=Signals.quoteUrl(group.map(x=>x.code),source);
+  const res=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal});
+  if(!res.ok)return [];
+  const body=await res.json();
+  if(source==='TWSE'){
+   return body.source==='TWSE' && body.date===date && Array.isArray(body.quotes)?body.quotes:[];
+  }
+  return body.statusCode===200 && Array.isArray(body.data)?body.data:[];
+ }
  async function poll(){
   if(request||!running())return;
-  const ac=request=new AbortController(), batch=currentPlans, now=Date.now();
+  const ac=request=new AbortController(), batch=currentPlans, date=planDate, now=Date.now();
   const token=generation,timer=setTimeout(()=>ac.abort(),timeout);
+  let grace;
   nextPoll=now+interval;
   paint();
   try{
    const groups=[];
    for(let i=0;i<batch.length;i+=30)groups.push(batch.slice(i,i+30));
-   const rows=new Map();
-   await Promise.allSettled(groups.map(async group=>{
-    const url=Signals.quoteUrl(group.map(x=>x.code));
-    const res=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ac.signal});
-    if(!res.ok)return;
-    const body=await res.json();
-    if(body.statusCode!==200||!Array.isArray(body.data))return;
-    for(const row of body.data)if(typeof row?.[200010]==='string')rows.set(row[200010],row);
-   }));
+   const feeds={TWSE:new Map(),cnYes:new Map()};
+   const available=sources.filter(s=>retryAt[s]<=now);
+   const requested=available.length?available:sources;
+   function freshCount(source){
+    const received=Date.now();
+    return batch.filter(x=>Signals.fresh(Signals.parse(feeds[source].get(x.code),x,date,received,source),received)).length;
+   }
+   async function collect(source){
+    await Promise.allSettled(groups.map(async group=>{
+     const raw=await readFeed(source,group,ac.signal,date);
+     for(const row of raw){
+      const code=source==='TWSE'?row?.code:row?.[200010];
+      if(typeof code==='string')feeds[source].set(code,row);
+     }
+    }));
+    // One slow source must not hold back an already usable snapshot.
+    if(!grace && !ac.signal.aborted && freshCount(source)>=batch.length/2){
+     grace=setTimeout(()=>ac.abort(),3000);
+    }
+   }
+   await Promise.all(requested.map(collect));
    if(token!==generation||!running())return;
    checkedAt=Date.now();
-   failures=receive(batch,rows,checkedAt)?0:failures+1;
+   // If the only available feed fails, immediately retry with the backup.
+   if(sources.length>1 && requested.length===1 && !freshCount(requested[0]) && !ac.signal.aborted){
+    const backup=sources.find(s=>s!==requested[0]);
+    requested.push(backup);
+    await collect(backup);
+    if(token!==generation||!running())return;
+    checkedAt=Date.now();
+   }
+   for(const source of requested){
+    retryAt[source]=feeds[source].size?0:checkedAt+60_000;
+   }
+   failures=receive(batch,feeds,checkedAt)?0:failures+1;
    if(failures)nextPoll=checkedAt+Math.min(60_000,interval*2**(failures-1));
   }finally{
-   clearTimeout(timer);
+   clearTimeout(timer);clearTimeout(grace);
    if(token===generation){request=null;paint()}
   }
  }
@@ -276,7 +314,7 @@ const Live=(()=>{
  addEventListener('offline',()=>{if(dayMode){sync();paint()}});
  function csv(x){
   const d=describe(x,Date.now());
-  return [d.q?.last??'',d.q?Signals.time(d.q.at):'',d.label];
+  return [d.q?.last??'',d.q?Signals.time(d.q.at):'',d.label,d.q?sourceLabel(d.q):''];
  }
  return {sync,paint,key,hasQuotes,csv};
 })();

@@ -13,19 +13,44 @@ const Signals=(()=>{
  }
  const fresh=(quote,now)=>!!quote && now>=quote.at && now-quote.at<=MAX_AGE;
  const symbol=code=>'TWS:'+code+':STOCK';
- function quoteUrl(codes){
-  if(!codes.length||!codes.every(c=>/^[1-9]\d{3}$/.test(c)))throw Error('股票代號錯誤');
+ const exchange='https://stocklens-tw-quotes-renyowyu.auralmoat16.chatgpt.site/v1/quotes';
+ function quoteUrl(codes,source='cnYes'){
+  if(!codes.length||codes.length>30||!codes.every(c=>/^[1-9]\d{3}$/.test(c)))throw Error('股票代號錯誤');
+  if(source==='TWSE')return exchange+'?codes='+codes.join(',');
   return 'https://ws.api.cnyes.com/ws/api/v1/quote/quotes/'+codes.map(symbol).join(',');
  }
- function parse(row,x,date,now){
-  if(row?.[0]!==symbol(x.code)||row[200010]!==x.code)return null;
-  const at=row[200007]*1000;
-  if(!Number.isSafeInteger(row[200007]) || at<0 || at>now || day(at)!==date || phase(date,at)!=='open')return null;
-  const q={at,last:row[6],open:row[19],high:row[12],low:row[13],prev:row[21],volume:row[200013]};
+ function parse(row,x,date,now,source='cnYes'){
+  let q;
+  if(source==='TWSE'){
+   if(row?.code!==x.code)return null;
+   const {at,last,open,high,low,prev,volume}=row;
+   q={at,last,open,high,low,prev,volume,source};
+  }else{
+   if(row?.[0]!==symbol(x.code)||row[200010]!==x.code||!Number.isSafeInteger(row[200007]))return null;
+   q={at:row[200007]*1000,last:row[6],open:row[19],high:row[12],low:row[13],prev:row[21],volume:row[200013],source};
+  }
+  if(!Number.isSafeInteger(q.at)||q.at<0||q.at>now||day(q.at)!==date||phase(date,q.at)!=='open')return null;
   if(![q.last,q.open,q.high,q.low,q.prev,q.volume].every(n=>Number.isFinite(n)&&n>0))return null;
   if(q.prev!==x.close || q.low>Math.min(q.last,q.open) || q.high<Math.max(q.last,q.open))return null;
   if(q.high>q.prev*1.1+1e-6 || q.low<q.prev*.9-1e-6)return null;
   return q;
+ }
+ function consistent(before,q){
+  return !before || q.open===before.open && q.high>=before.high && q.low<=before.low && q.volume>=before.volume;
+ }
+ // Prefer the newest valid trade, with TWSE breaking ties. A provider cannot
+ // rewind a plan or wipe out an extreme already observed during the session.
+ function choose(x,feeds,date,now,prior){
+  const candidates=[];
+  let found=false;
+  for(const source of ['TWSE','cnYes']){
+   const row=feeds[source]?.get(x.code);
+   if(!row)continue;
+   found=true;
+   const q=parse(row,x,date,now,source);
+   if(q && (!prior || q.at<prior.at || consistent(prior,q)))candidates.push(q);
+  }
+  return candidates.sort((a,b)=>b.at-a.at)[0]??(found?null:undefined);
  }
  const terminal=['gap','profit','stop','unknown'];
  // The feed supplies cumulative daily extremes, not a sequence of executions.
@@ -59,7 +84,7 @@ const Signals=(()=>{
  function advance(x,previous,q,now,continuous){
   if(!q || previous && q.at<=previous.quote.at)return previous;
   const prior=previous?.quote;
-  if(prior && (q.open!==prior.open||q.high<prior.high||q.low>prior.low||q.volume<prior.volume))return previous;
+  if(!consistent(prior,q))return previous;
   // A stale quote may be displayed with a time stamp, but never advances a signal.
   if(!fresh(q,now) || phase(day(q.at),now)!=='open')return previous;
   const state=classify(x,q,previous);
@@ -70,5 +95,5 @@ const Signals=(()=>{
   const result=state==='entry'&&!event&&previous?.state!=='entry'?'seen':state;
   return {quote:q,state:result,event,changedAt:previous?.state===result?previous.changedAt:q.at};
  }
- return {MAX_AGE,day,time,phase,fresh,quoteUrl,parse,advance};
+ return {MAX_AGE,day,time,phase,fresh,quoteUrl,parse,choose,advance};
 })();

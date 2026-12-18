@@ -98,3 +98,10 @@
 @media(max-width:370px){
  .withQuotes .liveQuote b:before{display:none}
 }
+
+.quoteTime{display:flex;gap:6px;align-items:baseline}
+.quoteTime>span{font-size:12px;color:#65728b;font-weight:400;white-space:nowrap}
+.quoteCredit{color:#52617b;font-size:13px;margin-right:12px;display:inline-block}
+@media(min-width:761px) and (max-width:1040px),(max-width:400px){
+ .quoteTime>span{display:none}
+}

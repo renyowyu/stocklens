@@ -30,7 +30,7 @@ function switchSection(destination){
   $('title').textContent='每日當沖';
   $('cards').hidden=true;
   renderPlans();
-  if(data && Date.now()-lastCheck>300000)loadPlanDays();
+  if(data && (Date.now()-lastCheck>300000 || !verifiedDay&&!syncMessage))loadPlanDays();
  }else{Live.sync();Live.paint();navigate(destination==='saved')}
  headerDate();
  try{history.replaceState(null,'',destination==='home'?location.pathname+location.search:'#'+(dayMode?'daytrade':'saved'))}catch{}
@@ -170,7 +170,7 @@ function planGuide(){
  <p>做多取前高再上一檔，做空取前低再下一檔。停損距離設定為 ${planSettings.atr} 倍 ATR，至少兩檔，停利距離為實際停損距離的 ${planSettings.reward} 倍。各價位往外對齊台股升降單位，若超過以前收估算的 ±10% 範圍則排除。</p>
  <p>開盤跳空越過觸發價就跳過。13:20 以後不進場，已進場者觸及任一出場條件或到 13:20 即平倉。若券商截止時間更早，依券商規定辦理。網站無法得知你的實際部位，也不會替你下單。</p>
  <h3>即時訊號怎麼看</h3>
- <p>僅使用計畫日相同的證交所名單。若重新核對失敗，沿用已儲存的當日名單並顯示警示。台北時間 09:00 至 13:20 在前景開啟「每日當沖」，網站每 15 秒向鉅亨網查詢一次。報價時間顯示在價格下方。這是可能延遲的行情快照，兩次查詢間可能漏掉觸價。若資料超過 90 秒、缺漏或與前收不符，該檔會暫停提示。請以券商行情為準。</p>
+ <p>僅使用計畫日相同的證交所名單。若重新核對失敗，沿用已儲存的當日名單並顯示警示。台北時間 09:00 至 13:20 在前景開啟「每日當沖」，網站每 15 秒向證交所及鉅亨網查詢，逐檔採用時間較新的有效報價。任一來源中斷會降低重試頻率。每檔價格下方可查看報價時間，個股詳情會標示來源。這是可能延遲的行情快照，兩次查詢間可能漏掉觸價。若資料超過 90 秒、缺漏或與前收不符，該檔會暫停提示。請以券商行情為準。</p>
  <ul><li>距離進場價在 0.5% 內會顯示「接近進場」。持續監看期間，首度觸價且最新報價仍達進場門檻，才提示「進場觸發」。若開盤跳空越過進場價，當天直接略過。</li>
  <li>初次載入、恢復監看或價格已退回時，先前觸價顯示「曾觸進場價」，不補發進場提示。觸價後，依報價和新增的日內高低點判斷停利及停損。區間無法判定先後時會標記「順序待確認」，請查閱分時明細。</li>
  <li>「提示音」預設關閉，開啟時會試響一次。後續僅提示新的進場、停利、停損，以及 13:20 尚未觀察到出場的計畫。即使篩選單一方向，仍會監看全部候選。紀錄只保留於本頁，重新載入後清空。</li>
@@ -183,7 +183,7 @@ function planCSV(){
  const rows=[['計畫交易日','行情基準日','股票代號','股票名稱','方向','觸發進場價','停利出場價','停損出場價','最晚平倉','量比','ATR14','報酬風險比','進場條件'],
  ...visiblePlans().map(x=>[dateText(s.day),dateText(s.base),x.code,x.name,sideName(x),x.entry,x.target,x.stop,'13:20',x.ratio.toFixed(2),x.atr.toFixed(2),x.rr.toFixed(2),x.side>0?'突破前高一檔，跳空越過不追':'跌破前低一檔，跳空越過不追'])];
  if(Live.hasQuotes()){
-  rows[0].push('最近報價','報價時間（台北）','盤中訊號');
+  rows[0].push('最近報價','報價時間（台北）','盤中訊號','報價來源');
   visiblePlans().forEach((x,i)=>rows[i+1].push(...Live.csv(x)));
  }
  const csv=rows.map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
