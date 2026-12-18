@@ -1,4 +1,10 @@
 const iconPaths={
+ pulse:'<path d="M2 12h5l3-9 4 18 3-9h5"/>',
+ pause:'<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+ play:'<path d="m6 4 13 8-13 8z"/>',
+ history:'<path d="M3 5v5h5M3.3 10a9 9 0 1 1 1 7M12 7v5l4 2"/>',
+ sound:'<path d="M3 9v6h4l5 4V5L7 9zM16 8q4 4 0 8M19 5q7 7 0 14"/>',
+ muted:'<path d="M3 9v6h4l5 4V5L7 9zM16 10l5 5M16 15l5-5"/>',
  bolt:'<path d="M13.5 2 4 14h7l-.5 8L20 10h-7z"/>',
  uptrend:'<path d="m2 17 7-7 4 4 9-9m-7 0h7v7"/>',
  downtrend:'<path d="m2 7 7 7 4-4 9 9m-7 0h7v-7"/>',

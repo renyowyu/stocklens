@@ -48,7 +48,17 @@ const SessionData=(()=>{
    return false;
  }
  async function refresh(snapshot,sessions,load=report){
-   const list=DayTrade.eligibility(await load('dayTrading/TWTB4U?response=json'));
+   const tpe=new Date(Date.now()+8*3600_000);
+   const today=tpe.toISOString().slice(0,10).replaceAll('-','');
+   const duringDay=tpe.getUTCHours()>=9&&tpe.getUTCHours()<14;
+   let list;
+   try{
+     list=DayTrade.eligibility(await load('dayTrading/TWTB4U?response=json'));
+   }catch(e){
+     if(!duringDay||today<=snapshot.day)throw e;
+     list=DayTrade.eligibility(await load('dayTrading/TWTB4U?date='+today+'&response=json'));
+     if(list.day!==today)throw Error('當日名單尚未公布');
+   }
    let prior=snapshot.day,ex;
    if(list.day<=snapshot.day){
      const index=snapshot.dates.indexOf(list.day);
@@ -58,11 +68,17 @@ const SessionData=(()=>{
      ex=String(source.stat).includes('沒有符合條件')?[]:DayTrade.exCodes(source,list.day);
    }else{
      if(!await checkNextSession(prior,list.day,load))throw Error('請更新收盤資料');
-     ex=DayTrade.exCodes(await load('exRight/TWT48U?response=json'),list.day);
+     try{
+       ex=DayTrade.exCodes(await load('exRight/TWT48U?response=json'),list.day);
+     }catch(e){
+       if(list.day!==today||!duringDay)throw e;
+       const source=await load('exRight/TWT49U?startDate='+today+'&endDate='+today+'&response=json');
+       ex=String(source.stat).includes('沒有符合條件')?[]:DayTrade.exCodes(source,today);
+     }
    }
    const combined=merge(sessions,[{...list,base:prior,ex}],snapshot);
    try{localStorage.setItem(key,JSON.stringify(combined))}catch{}
-   return combined;
+   return {sessions:combined,confirmed:list.day};
  }
  return {initial,refresh,merge,checkNextSession};
 })();

@@ -5,17 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f6f8fc">
 <meta name="market-day" content="20261217">
-<meta name="description" content="以公開盤後資料篩選台股，分析法人、融資融券和技術指標。">
+<meta name="description" content="以公開盤後資料篩選台股，分析法人、融資融券與技術指標，盤中監看當沖進場、停利與停損價位。">
 <title>StockLens｜台股選股雷達與每日當沖</title>
 <link rel="icon" href="./brand.svg">
 <link rel="stylesheet" href="./style.css">
 <link rel="stylesheet" href="./plans.css">
+<link rel="stylesheet" href="./live.css?v=20261218a">
 </head>
 <body>
 <header><div class="wrap top">
 <a class="brand" href="./" aria-label="StockLens 首頁"><img src="./brand.svg" width="36" height="36" alt="">StockLens</a>
 <nav><button id="home" class="active"><i data-icon="radar"></i>選股雷達</button><button id="intraday"><i data-icon="bolt"></i>每日當沖</button><button id="saved"><i data-icon="bookmark"></i>自選清單<span id="savedCount"></span></button></nav>
-<div class="extra"><span id="status"><b></b>盤後資料</span><button id="help"><i data-icon="book"></i>使用說明</button></div>
+<div class="extra"><span id="status"><b></b><span id="statusText">盤後資料</span></span><button id="help"><i data-icon="book"></i>使用說明</button></div>
 </div></header>
 <main class="wrap">
 <section class="heading">
@@ -47,8 +48,21 @@
    </div>
   </div>
   <div id="dayStatus" role="status"></div>
+  <section id="liveBar" aria-label="當沖即時訊號" hidden>
+   <div class="liveLine">
+    <div class="liveHeading"><i data-icon="pulse"></i><h3>即時訊號</h3><span id="liveStatus" role="status"></span></div>
+    <div id="liveControls">
+     <button id="historyLive" title="本頁監看期間的訊號"><i data-icon="history"></i>紀錄 <span id="eventCount">0</span></button>
+     <button id="soundLive" aria-pressed="false" title="開關新訊號提示音"><i data-icon="muted"></i>提示音</button>
+     <button id="pauseLive" title="暫停監看"><i data-icon="pause"></i>暫停</button>
+     <button id="refreshLive" title="立即更新報價" aria-label="立即更新報價"><i data-icon="refresh"></i></button>
+    </div>
+   </div>
+   <div id="liveCaption"></div>
+   <div id="lastSignal" role="status" hidden></div>
+  </section>
   <div id="dayTable"></div>
-  <div id="planNote"><span>價格單位為新台幣。此為條件式計畫，無即時報價或下單功能。</span><button id="dayRules">查看當沖規則 <i data-icon="right"></i></button></div>
+  <div id="planNote"><span>價格單位為新台幣。訊號僅供參考，請核對券商行情。本站不會下單。</span><button id="dayRules">查看當沖規則 <i data-icon="right"></i></button></div>
  </div>
 </section>
 <section class="panel" id="screenerPanel">
@@ -64,15 +78,17 @@
 <div id="empty" hidden></div>
 <div id="pager"></div>
 </section>
-<footer><span>資料來源　<a href="https://www.twse.com.tw/zh/trading/historical/mi-index.html" target="_blank" rel="noopener">臺灣證券交易所 ↗</a></span><span>僅供學習與研究，不構成投資建議。投資有風險，請自行審慎評估。</span></footer>
+<footer><span>資料來源　<a href="https://www.twse.com.tw/zh/trading/historical/mi-index.html" target="_blank" rel="noopener">臺灣證券交易所 ↗</a><span id="quoteSource" hidden>　<a href="https://www.cnyes.com/twstock" target="_blank" rel="noopener noreferrer">鉅亨網盤中報價 ↗</a></span></span><span>僅供學習與研究，不構成投資建議。投資有風險，請自行審慎評估。</span></footer>
 </main>
 <dialog id="modal" aria-labelledby="modalTitle"><div id="modalContent"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="./logic.js"></script>
-<script src="./art.js"></script>
+<script src="./art.js?v=20261218a"></script>
 <script src="./market.js"></script>
 <script src="./daytrade.js"></script>
-<script src="./sessions.js"></script>
+<script src="./sessions.js?v=20261218a"></script>
 <script src="./app.js"></script>
-<script src="./plans.js"></script>
+<script src="./signals.js?v=20261218a"></script>
+<script src="./live.js?v=20261218a"></script>
+<script src="./plans.js?v=20261218a"></script>
 </body></html>

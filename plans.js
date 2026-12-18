@@ -1,5 +1,5 @@
 'use strict';
-let dayMode=false, sessions=[], planDate='', currentPlans=[], planFilter=0, syncMessage='', sequence=0, lastCheck=0;
+let verifiedDay='', dayMode=false, sessions=[], planDate='', currentPlans=[], planFilter=0, syncMessage='', sequence=0, lastCheck=0;
 let planSettings={...DayTrade.defaults,...read('stocklens-day-settings',{})};
 const findSession=()=>sessions.find(x=>x.day===planDate);
 const sideName=x=>x.side>0?'做多':'做空';
@@ -9,7 +9,8 @@ function planStatus(day){
  const t=new Date(Date.now()+8*3600_000);
  const today=t.toISOString().slice(0,10).replaceAll('-','');
  if(day>today)return '盤前計畫';
- if(day<today||t.getUTCHours()*60+t.getUTCMinutes()>=800)return '歷史計畫';
+ if(day<today)return '歷史計畫';
+ if(t.getUTCHours()*60+t.getUTCMinutes()>=800)return '計畫結束';
  return '今日計畫';
 }
 function headerDate(){
@@ -30,13 +31,14 @@ function switchSection(destination){
   $('cards').hidden=true;
   renderPlans();
   if(data && Date.now()-lastCheck>300000)loadPlanDays();
- }else navigate(destination==='saved');
+ }else{Live.sync();Live.paint();navigate(destination==='saved')}
  headerDate();
  try{history.replaceState(null,'',destination==='home'?location.pathname+location.search:'#'+(dayMode?'daytrade':'saved'))}catch{}
 }
 async function loadPlanDays(force=false){
  if(!data)return;
  const snapshot=data, id=++sequence;
+ verifiedDay='';
  const base=await SessionData.initial(snapshot);
  if(id!==sequence || snapshot!==data)return;
  const keepDate=planDate && planDate!==sessions.at(-1)?.day;
@@ -47,15 +49,16 @@ async function loadPlanDays(force=false){
  if(window.offlineData || !dayMode&&!force)return;
  lastCheck=Date.now();
  try{
-  const updated=await SessionData.refresh(snapshot,sessions);
+  const {sessions:updated,confirmed}=await SessionData.refresh(snapshot,sessions);
   if(id!==sequence||snapshot!==data)return;
   const useLatest=!planDate||planDate===sessions.at(-1)?.day;
-  sessions=updated;
+  sessions=updated;verifiedDay=confirmed;
   if(useLatest||!findSession())planDate=updated.at(-1)?.day||'';
-  if(force&&planDate)toast('當沖名單已核對至 '+dateText(updated.at(-1).day));
+  if(confirmed!==planDate && planDate===Signals.day(Date.now()))syncMessage='證交所尚未提供這個交易日的當沖資格。';
+  if(force&&planDate)toast('當沖名單已核對至 '+dateText(confirmed));
  }catch{
   if(id!==sequence||snapshot!==data)return;
-  syncMessage='無法即時核對當沖資格，以下沿用已儲存的計畫。';
+  syncMessage='無法即時核對當沖資格，沿用已儲存的交易日名單。請向券商確認當日限制。';
  }
  if(dayMode)renderPlans();
 }
@@ -77,26 +80,32 @@ function renderPlans(){
  const display=visiblePlans();
  $('planExport').disabled=!display.length;
  $('planCount').textContent=display.length+' 檔';
- $('dayStatus').textContent=(s?planStatus(s.day)+'　':'')+syncMessage+(s&&planStatus(s.day)==='歷史計畫'?'僅供回顧，請勿沿用過期價位。':s?'觸發價來自前一交易日，並非即時行情。':'');
+ const live=Live.sync();
+ $('dayStatus').hidden=!!s && !syncMessage && !!currentPlans.length && !window.offlineData;
+ $('dayStatus').textContent=syncMessage||(s?planStatus(s.day)+'　觸發價依前一交易日計算。'+(window.offlineData?'離線快照不提供盤中監看。':''):'');
  $('dayStatus').classList.toggle('stale',!!syncMessage||!!s&&planStatus(s.day)==='歷史計畫');
  headerDate();
  if(!display.length){
   $('dayTable').innerHTML='<div class="noPlan">'+icon('search',30)+'<p>'+(s?'這個日期和條件下沒有符合的標的。':(syncMessage?'暫無可驗證的交易日，請更新資料。':'正在讀取交易日與當沖資格…'))+'</p>'+(s?'<button class="btn" id="editPlan">調整當沖條件</button>':'')+'</div>';
   if($('editPlan'))$('editPlan').onclick=configurePlan;
+  Live.paint();
   return;
  }
- $('dayTable').innerHTML=`<div class="planGrid planHeaders"><span></span><span>股票名稱</span><span>方向</span><span>量比</span><span>近 20 日走勢</span><span>觸發進場價</span><span>停利出場價</span><span>停損出場價</span><span>報酬風險比</span></div>`+
+ $('dayTable').classList.toggle('withQuotes',live);
+ $('dayTable').innerHTML=`<div class="planGrid planHeaders"><span></span><span>股票名稱</span><span>方向</span><span>${live?'最新報價':'量比'}</span><span>${live?'盤中訊號':'近 20 日走勢'}</span><span>觸發進場價</span><span>停利出場價</span><span>停損出場價</span><span>${live?'前日量比':'報酬風險比'}</span></div>`+
  display.map(x=>`<div class="planGrid planRow" data-plan="${x.code}">
  ${bookmark(x)}
  <button class="stock">${esc(x.name)}<small>${x.code}</small></button>
  ${sideMarkup(x)}
- <span class="planVol"><small>量比 </small>${fixed(x.ratio)} 倍</span>
- <span class="planSpark">${spark(x).replaceAll('line'+x.code,'dayLine'+x.code)}</span>
+ ${live?`<span class="liveQuote" id="price-${x.code}"></span><span class="liveSignal" id="signal-${x.code}"></span>`:
+ `<span class="planVol"><small>量比 </small>${fixed(x.ratio)} 倍</span>
+ <span class="planSpark">${spark(x).replaceAll('line'+x.code,'dayLine'+x.code)}</span>`}
  <span class="pEntry"><small>進場價</small>${fixed(x.entry)}</span>
  <span class="pTarget"><small>停利價</small>${fixed(x.target)}</span>
  <span class="pStop"><small>停損價</small>${fixed(x.stop)}</span>
- <span class="pRisk">${fixed(x.rr)} 倍</span>
+ <span class="pRisk">${fixed(live?x.ratio:x.rr)} 倍</span>
  ${icon('right',17)}</div>`).join('');
+ Live.paint();
 }
 function displayPlan(x){
  const s=findSession(),long=x.side>0;
@@ -109,6 +118,7 @@ function displayPlan(x){
  show(`${esc(x.name)} <small>${x.code}</small> <span id="planSave">${bookmark(x)}</span>`,
  `<div class="inside planDetail">
  <div class="planDetailHead">${sideMarkup(x)} <b>${dateLabel(s.day)} ${planStatus(s.day)}</b></div>
+ ${Live.hasQuotes()?`<div id="liveDetail" data-key="${esc(Live.key(x))}"></div>`:''}
  <div class="exitCards">
  <div><small>觸發進場價</small><b>${fixed(x.entry)}</b></div>
  <div><small>停利出場價</small><b>${fixed(x.target)}</b></div>
@@ -123,8 +133,9 @@ function displayPlan(x){
  <p>${explanation}。收盤 ${fixed(x.close)} 元，5 日均線 ${fixed(x.ma5)} 元。成交 ${int(x.volume/1000)} 張，為此前 20 日均量的 ${fixed(x.ratio)} 倍。</p>
  <p>14 日平均真實波幅為 ${fixed(x.atr)} 元，占收盤價 ${fixed(x.atr/x.close*100)}%。停損距離為波幅的 ${planSettings.atr} 倍，至少兩個升降單位。停利距離預設為實際停損距離的 ${planSettings.reward} 倍。</p>
  ${candles(x)}
- <p class="risk">僅供研究。盤前價位非即時訊號，當沖可能造成快速虧損。</p>
+ <p class="risk">報價可能延遲或中斷，訊號不代表已成交。請依券商行情與實際部位判斷風險。</p>
  </div>`,'stockDetail');
+ Live.paint();
 }
 function configurePlan(){
  const specs=[
@@ -157,7 +168,13 @@ function planGuide(){
  <li>依成交量除以前 20 日均量的量比排序，每個方向最多 ${planSettings.limit} 檔。沒有符合標準的股票時不補足名額。</li></ul>
  <h3>計算價格與退出規則</h3>
  <p>做多取前高再上一檔，做空取前低再下一檔。停損距離設定為 ${planSettings.atr} 倍 ATR，至少兩檔，停利距離為實際停損距離的 ${planSettings.reward} 倍。各價位往外對齊台股升降單位，若超過以前收估算的 ±10% 範圍則排除。</p>
- <p>開盤跳空越過觸發價就跳過。13:20 以後不進場，已進場者觸及任一出場條件或到 13:20 即平倉。若券商截止時間更早，依券商規定辦理。網站只提供盤前試算，不會監控成交或替你下單。</p>
+ <p>開盤跳空越過觸發價就跳過。13:20 以後不進場，已進場者觸及任一出場條件或到 13:20 即平倉。若券商截止時間更早，依券商規定辦理。網站無法得知你的實際部位，也不會替你下單。</p>
+ <h3>即時訊號怎麼看</h3>
+ <p>僅使用計畫日相同的證交所名單。若重新核對失敗，沿用已儲存的當日名單並顯示警示。台北時間 09:00 至 13:20 在前景開啟「每日當沖」，網站每 15 秒向鉅亨網查詢一次。報價時間顯示在價格下方。這是可能延遲的行情快照，兩次查詢間可能漏掉觸價。若資料超過 90 秒、缺漏或與前收不符，該檔會暫停提示。請以券商行情為準。</p>
+ <ul><li>距離進場價在 0.5% 內會顯示「接近進場」。持續監看期間，首度觸價且最新報價仍達進場門檻，才提示「進場觸發」。若開盤跳空越過進場價，當天直接略過。</li>
+ <li>初次載入、恢復監看或價格已退回時，先前觸價顯示「曾觸進場價」，不補發進場提示。觸價後，依報價和新增的日內高低點判斷停利及停損。區間無法判定先後時會標記「順序待確認」，請查閱分時明細。</li>
+ <li>「提示音」預設關閉，開啟時會試響一次。後續僅提示新的進場、停利、停損，以及 13:20 尚未觀察到出場的計畫。即使篩選單一方向，仍會監看全部候選。紀錄只保留於本頁，重新載入後清空。</li>
+ <li>離開分頁、鎖定螢幕、按下暫停或失去連線會停止監看。瀏覽器休眠、靜音或網路問題可能導致漏訊，請自行設定平倉提醒。</li></ul>
  <p class="risk">當沖涉及高風險，試算未計交易成本，停損不保證成交。請確認日期、交易資格與市場狀況。</p></div>`,'help');
 }
 function planCSV(){
@@ -165,6 +182,10 @@ function planCSV(){
  if(!s)return;
  const rows=[['計畫交易日','行情基準日','股票代號','股票名稱','方向','觸發進場價','停利出場價','停損出場價','最晚平倉','量比','ATR14','報酬風險比','進場條件'],
  ...visiblePlans().map(x=>[dateText(s.day),dateText(s.base),x.code,x.name,sideName(x),x.entry,x.target,x.stop,'13:20',x.ratio.toFixed(2),x.atr.toFixed(2),x.rr.toFixed(2),x.side>0?'突破前高一檔，跳空越過不追':'跌破前低一檔，跳空越過不追'])];
+ if(Live.hasQuotes()){
+  rows[0].push('最近報價','報價時間（台北）','盤中訊號');
+  visiblePlans().forEach((x,i)=>rows[i+1].push(...Live.csv(x)));
+ }
  const csv=rows.map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
  const a=document.createElement('a');
  a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
